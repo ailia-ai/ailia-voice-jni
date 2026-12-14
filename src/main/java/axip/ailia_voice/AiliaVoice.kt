@@ -266,9 +266,9 @@ class AiliaVoice(
      *
      * @param encoder Path to the onnx file.
      * @param decoder1 Path to the first decoder ONNX file or a .neuron or .qnn fsdec package.
-     * @param decoder2 Path to the step decoder ONNX file or the matching .neuron or .qnn sdec package.
+     * @param decoder2 Pass null for .neuron or .qnn, or the step decoder path for ONNX.
      * @param ssl Path to the onnx file.
-     * @param vits Path to the VITS ONNX file or a matching .neuron or .qnn VITS package.
+     * @param vits Path to the VITS ONNX file or a matching .neuron or .qnn vits_ge package.
      * @param sv Path to the onnx file.
      * @param chineseBert Path to the chinese-roberta.onnx file, or null to disable Chinese BERT.
      * @param vocab Path to the vocab.txt file, or null to disable Chinese BERT.
