@@ -4,7 +4,7 @@ import java.io.Closeable
 /**
  * Text to speech (TTS) library.
  *
- * This class provides speech synthesis (Tacotron2 and GPT-SoVITS) via the
+ * This class provides speech synthesis (Tacotron2, GPT-SoVITS and Qwen3-TTS) via the
  * ailia Voice native library.
  *
  * @constructor Creates an ailia Voice instance.
@@ -41,8 +41,37 @@ class AiliaVoice(
      * and AILIA_VOICE_G2P_TYPE_* defines the G2P type.
      */
     companion object {
+        /**
+         * Status codes of ailia Voice. The ones shared with ailia SDK have the same values as its AILIA_STATUS_*; any
+         * other status of ailia SDK, ailia Audio or ailia Tokenizer is returned as [AILIA_VOICE_STATUS_OTHER_ERROR].
+         */
+        const val AILIA_VOICE_STATUS_SUCCESS = 0
+        const val AILIA_VOICE_STATUS_INVALID_ARGUMENT = -1
+        const val AILIA_VOICE_STATUS_ERROR_FILE_API = -2
+        const val AILIA_VOICE_STATUS_INVALID_VERSION = -3
+        const val AILIA_VOICE_STATUS_BROKEN = -4
+        const val AILIA_VOICE_STATUS_MEMORY_INSUFFICIENT = -5
+        const val AILIA_VOICE_STATUS_THREAD_ERROR = -6
+        const val AILIA_VOICE_STATUS_INVALID_STATE = -7
+        const val AILIA_VOICE_STATUS_UNSUPPORTED_NET = -9
+        const val AILIA_VOICE_STATUS_GPU_UNSUPPORTED_LAYER = -13
+        const val AILIA_VOICE_STATUS_GPU_ERROR = -14
+        const val AILIA_VOICE_STATUS_UNIMPLEMENTED = -15
+        const val AILIA_VOICE_STATUS_LICENSE_NOT_FOUND = -20
+        const val AILIA_VOICE_STATUS_LICENSE_BROKEN = -21
+        const val AILIA_VOICE_STATUS_LICENSE_EXPIRED = -22
         /** Status code of success. */
-        const val AILIA_STATUS_SUCCESS = 0
+        @Deprecated("Use AILIA_VOICE_STATUS_SUCCESS", ReplaceWith("AILIA_VOICE_STATUS_SUCCESS"))
+        const val AILIA_STATUS_SUCCESS = AILIA_VOICE_STATUS_SUCCESS
+        /**
+         * Qwen3-TTS reached the generation limit ([setMaxNewTokens]) without generating the end of the sentence (EOS);
+         * the audio is likely garbled. [synthesizeVoice] throws [AiliaVoiceException] with it after the retries of
+         * [setMaxRetryCount], without returning the audio. Streaming does not generate again: see
+         * [StreamingAudioData.eosNotReached].
+         */
+        const val AILIA_VOICE_STATUS_EOS_NOT_REACHED = -23
+        /** Other error; the original status of ailia SDK and the others is in the error detail. */
+        const val AILIA_VOICE_STATUS_OTHER_ERROR = -128
         /** Default flag (no option). */
         const val AILIA_VOICE_FLAG_NONE = 0
 
@@ -65,6 +94,10 @@ class AiliaVoice(
         const val AILIA_VOICE_MODEL_TYPE_GPT_SOVITS_V3 = 3
         /** GPT-SoVITS V2 Pro model. */
         const val AILIA_VOICE_MODEL_TYPE_GPT_SOVITS_V2_PRO = 4
+        /** Qwen3-TTS model. */
+        const val AILIA_VOICE_MODEL_TYPE_QWEN3_TTS = 5
+        /** Output sampling rate of Qwen3-TTS (Hz). */
+        const val QWEN3_TTS_SAMPLING_RATE = 24000
 
         /** Basic text cleaner. */
         const val AILIA_VOICE_CLEANER_TYPE_BASIC = 0
@@ -77,10 +110,12 @@ class AiliaVoice(
         const val AILIA_VOICE_G2P_TYPE_GPT_SOVITS_JA = 2
         /** G2P for Chinese of GPT-SoVITS. */
         const val AILIA_VOICE_G2P_TYPE_GPT_SOVITS_ZH = 3
+
         init {
             System.loadLibrary("ailia_voice")
             System.loadLibrary("ailia") // requirements from another repository
             System.loadLibrary("ailia_audio") // requirements from another repository
+            System.loadLibrary("ailia_tokenizer") // requirements from another repository
         }
     }
 
@@ -102,12 +137,16 @@ class AiliaVoice(
         check(setUserDictionaryFile(voice, path, dictionaryType))
     }
 
-    /** Exception thrown when an ailia Voice API call fails. */
-    class AiliaVoiceException(message: String) : Exception(message)
+    /**
+     * Exception thrown when an ailia Voice API call fails.
+     *
+     * @property status Status code of the call, such as [AILIA_VOICE_STATUS_EOS_NOT_REACHED].
+     */
+    class AiliaVoiceException(message: String, val status: Int = 0) : Exception(message)
 
     private fun check(status : Int) {
         if (status != 0){
-            throw AiliaVoiceException("ailia Voice Failed $status ${getErrorDetail()}")
+            throw AiliaVoiceException("ailia Voice Failed $status ${getErrorDetail()}", status)
         }
     }
 
@@ -217,6 +256,24 @@ class AiliaVoice(
     }
 
     /**
+     * Opens the Qwen3-TTS model files.
+     *
+     * @param encoder Path to the qwen3_tts_encoder_*.onnx file.
+     * @param prompt Path to the qwen3_tts_prompt_*.onnx file.
+     * @param codecEmbedding Path to the qwen3_tts_codec_embedding_*.onnx file.
+     * @param talker Path to the qwen3_tts_talker_*_static_fp16.onnx file.
+     * @param talker1 Second part of the Core ML talker. Pass null: Core ML is not available on Android.
+     * @param codePredictor Path to the qwen3_tts_code_predictor_*.onnx file.
+     * @param decoder Path to the qwen3_tts_decoder_window_*.onnx file.
+     * @param vocab Path to the vocab.json file.
+     * @param merges Path to the merges.txt file.
+     */
+    fun openQwen3TTSModelFile(encoder: String, prompt: String, codecEmbedding: String, talker: String, talker1: String? = null,
+                              codePredictor: String, decoder: String, vocab: String, merges: String) {
+        check(openQwen3TTSModelFile(voice, encoder, prompt, codecEmbedding, talker, talker1, codePredictor, decoder, vocab, merges))
+    }
+
+    /**
      * Sets the number of CFM sampling steps.
      *
      * Supported by GPT-SoVITS V3.
@@ -228,19 +285,87 @@ class AiliaVoice(
     }
 
     /**
-     * Set the speech speed for synthesis.
+     * Sets the speech speed for synthesis.
+     *
      * Supported by GPT-SoVITS V2 and V3. Not effective for V1.
-     * @param speed Speed value (default 1.0, must be greater than 0)
+     *
+     * @param speed Speed value (default 1.0, must be greater than 0).
      */
     fun setSpeed(speed: Float) {
         check(setSpeed(voice, speed))
     }
 
     /**
-     * Set the model type for G2P processing.
-     * Sets the model type when using G2P standalone without loading model files.
-     * Automatically set when openModelFile or openGPTSoVITSV3ModelFile is called.
-     * @param modelType AILIA_VOICE_MODEL_TYPE_*
+     * Sets the sampling parameters of speech synthesis at once.
+     *
+     * A negative value uses the model's default. Qwen3-TTS defaults: temperature 0.9, top_k 50, top_p 1.0,
+     * repetition_penalty 1.5 (over the last 64 generated tokens). GPT-SoVITS also uses them; Tacotron2 does not.
+     *
+     * @param temperature Temperature (greater than 0).
+     * @param topK Sample from the topK most likely tokens (1 or more).
+     * @param topP Sample from the most likely tokens whose cumulative probability reaches topP (greater than 0 and at
+     *   most 1; 1 disables it).
+     * @param repetitionPenalty Divisor of the scores of tokens already generated (greater than 0; 1 disables it).
+     */
+    fun setSamplingParameters(temperature: Float = -1.0f, topK: Int = -1, topP: Float = -1.0f, repetitionPenalty: Float = -1.0f) {
+        check(setSamplingParameters(voice, temperature, topK, topP, repetitionPenalty))
+    }
+
+    /**
+     * Sets the seed of the random numbers of speech synthesis.
+     *
+     * Every generation starts from it, so the same input and settings give the same output; set another seed for
+     * another output. The retries of [setMaxRetryCount] are reproducible too. Qwen3-TTS only.
+     *
+     * @param seed Seed (0 or more, 0 by default).
+     */
+    fun setSeed(seed: Int) {
+        check(setSeed(voice, seed))
+    }
+
+    /**
+     * Sets the limit of the audio frames one generation generates (12.5 frames per second).
+     *
+     * Qwen3-TTS only.
+     *
+     * @param maxNewTokens 0 sets it from the length of the text (the default; at least 192 frames, about 15 s), -1 is
+     *   the model's maximum, and 1 or more is the number of frames.
+     */
+    fun setMaxNewTokens(maxNewTokens: Int) {
+        check(setMaxNewTokens(voice, maxNewTokens))
+    }
+
+    /**
+     * Sets how many times a generation that did not reach the end of the sentence (EOS) is run again at most.
+     *
+     * [synthesizeVoice] generates the text again from its beginning with another seed and keeps only the audio of the
+     * generation that reached EOS. Qwen3-TTS only; streaming does not generate again (see
+     * [AILIA_VOICE_STATUS_EOS_NOT_REACHED]).
+     *
+     * @param maxRetryCount The most times to generate again (0 or more, 3 by default; 0 does not generate again).
+     */
+    fun setMaxRetryCount(maxRetryCount: Int) {
+        check(setMaxRetryCount(voice, maxRetryCount))
+    }
+
+    /**
+     * Sets the language for speech synthesis.
+     *
+     * Qwen3-TTS only. GPT-SoVITS selects the language with the G2P type, so this is not used.
+     *
+     * @param language Language code ("auto", "zh", "en", "ja", "ko", "de", "fr", "ru", "pt", "es" or "it").
+     */
+    fun setLanguage(language: String) {
+        check(setLanguage(voice, language))
+    }
+
+    /**
+     * Sets the model type for G2P processing.
+     *
+     * Sets the model type when using G2P standalone without loading model files. It is set automatically when a
+     * model is opened.
+     *
+     * @param modelType One of the AILIA_VOICE_MODEL_TYPE_* constants.
      */
     fun setModelType(modelType: Int) {
         check(setModelType(voice, modelType))
@@ -258,9 +383,37 @@ class AiliaVoice(
      * @param channels Number of channels.
      * @param samplingRate Sampling rate (Hz).
      * @param features Features of the reference text obtained by [g2p].
+     *   For Qwen3-TTS, pass the reference text as it is (Qwen3-TTS does not use G2P).
      */
     fun setReferenceAudio(buf: FloatArray, bufSize: Int, channels: Int, samplingRate: Int, features: String) {
         check(setReference(voice, buf, bufSize, channels, samplingRate, features))
+    }
+
+    /**
+     * Gets the reference data: what the model computed from the reference audio of [setReferenceAudio].
+     *
+     * [setReferenceData] sets it as the reference without the reference audio. Used by Qwen3-TTS (GPT-SoVITS
+     * throws), after the model is opened and a reference is set; the reference audio is computed here if it is not
+     * yet. The data holds the codes the reference audio is encoded into and the speaker embedding.
+     *
+     * @return Reference data.
+     */
+    fun getReferenceData(): ByteArray {
+        val status = IntArray(1)
+        val data = getReferenceData(voice, status)
+        check(status[0])
+        return checkNotNull(data)
+    }
+
+    /**
+     * Sets the reference data of [getReferenceData] as the reference, in place of [setReferenceAudio].
+     *
+     * It can be set before the model is opened.
+     *
+     * @param data Reference data from a Qwen3-TTS model of the same size.
+     */
+    fun setReferenceData(data: ByteArray) {
+        check(setReferenceData(voice, data))
     }
 
     /**
@@ -285,9 +438,14 @@ class AiliaVoice(
      * Synthesizes voice from the input text.
      *
      * For GPT-SoVITS, pass the feature string obtained by [g2p].
+     * For Qwen3-TTS, pass the text as it is. While streaming (after [streamingStart]),
+     * use [streamingPushText] and [streamingCompute] instead.
      *
      * @param text Input text or feature string.
      * @return Synthesized audio.
+     * @throws AiliaVoiceException With [AILIA_VOICE_STATUS_EOS_NOT_REACHED] when Qwen3-TTS reached the generation
+     *   limit without generating the end of the sentence (EOS), also after the retries of [setMaxRetryCount]. The
+     *   audio of this call is not returned.
      */
     fun synthesizeVoice(text: String): AudioData {
         check(inference(voice, text))
@@ -300,6 +458,91 @@ class AiliaVoice(
         check(getWave(voice, waveBuffer, bufferSize))
         val data = AudioData(samplingRate = samplingRate, channels = channels, data = waveBuffer)
         return data
+    }
+
+    /**
+     * Audio of one [streamingCompute] call.
+     *
+     * @property audio PCM generated by this call (possibly empty).
+     * @property more Whether another [streamingCompute] call can continue without new text.
+     * @property eosNotReached Whether a sentence that ended in this call after [streamingFlush] reached the generation
+     *   limit without generating the end of the sentence (EOS). Streaming does not generate it again: its audio is in
+     *   [audio], and streaming goes on with the next sentence.
+     */
+    data class StreamingAudioData(val audio: AudioData, val more: Boolean, val eosNotReached: Boolean = false)
+
+    /**
+     * Starts streaming for Qwen3-TTS, discarding unprocessed text and the current sentence.
+     *
+     * Open the model and set the reference audio first. Adding text ([streamingPushText],
+     * [streamingFlush]) returns immediately without computing ([streamingCompute]). The functions of one
+     * instance are not thread-safe: call them from the same thread, [streamingPushText] and
+     * [streamingFlush] included.
+     *
+     * @param language Language code to set with [setLanguage], or null to keep the current one.
+     */
+    fun streamingStart(language: String? = null) {
+        check(streamingStart(voice))
+        if (language != null) setLanguage(language)
+    }
+
+    /**
+     * Adds text without computing.
+     *
+     * @param text Text to add, such as an LLM delta. It may be empty.
+     */
+    fun streamingPushText(text: String) {
+        check(streamingPushText(voice, text))
+    }
+
+    /**
+     * Ends the text added so far, without computing.
+     *
+     * Call it once, at the end of the text (the end of an LLM response); long text is split into sentences
+     * automatically.
+     */
+    fun streamingFlush() {
+        check(streamingFlush(voice))
+    }
+
+    /**
+     * Generates up to 8 audio frames (0.64 s) from the added text.
+     *
+     * Call it again while [StreamingAudioData.more] is true, and wait for more text when it is false.
+     *
+     * @return Audio generated by this call (possibly empty), whether another call can continue, and whether a
+     *   sentence reached the generation limit without EOS.
+     */
+    fun streamingCompute(): StreamingAudioData {
+        val more = IntArray(1)
+        val eosNotReached = checkStreaming(streamingCompute(voice, more))
+        return StreamingAudioData(streamingWave(), more[0] != 0, eosNotReached)
+    }
+
+    /**
+     * Ends streaming and restores normal inference mode.
+     *
+     * It computes nothing: text not yet computed and the sentence being generated are discarded. At the end of the
+     * text, call [streamingFlush] and [streamingCompute] until [StreamingAudioData.more] is false before it. To stop
+     * midway, call it as well.
+     */
+    fun streamingEnd() {
+        check(streamingEnd(voice))
+    }
+
+    // AILIA_VOICE_STATUS_EOS_NOT_REACHED is reported, not thrown: the stream and the audio of the call stay valid.
+    // Returns whether the status is AILIA_VOICE_STATUS_EOS_NOT_REACHED.
+    private fun checkStreaming(status: Int): Boolean {
+        if (status == AILIA_VOICE_STATUS_EOS_NOT_REACHED) return true
+        check(status)
+        return false
+    }
+
+    private fun streamingWave(): AudioData {
+        val info = getWaveInfo(voice) ?: error("Could not read streaming wave information")
+        val pcm = FloatArray(info[0] * info[1])
+        check(getWave(voice, pcm, pcm.size * 4))
+        return AudioData(info[2], info[1], pcm)
     }
 
     private fun getErrorDetail(): String? {
@@ -326,14 +569,29 @@ class AiliaVoice(
     private external fun openGPTSoVITSV2ModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, wave: String, ssl: String, chineseBert: String?, vocab: String?): Int
     private external fun openGPTSoVITSV3ModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, ssl: String, vq: String, cfm: String, bigvgan: String, chineseBert: String?, vocab: String?): Int
     private external fun openGPTSoVITSV2ProModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, ssl: String, vits: String, sv: String, chineseBert: String?, vocab: String?): Int
+    private external fun openQwen3TTSModelFile(voice: Long, encoder: String, prompt: String, codecEmbedding: String, talker: String, talker1: String?, codePredictor: String, decoder: String, vocab: String, merges: String): Int
     private external fun setSampleSteps(voice: Long, steps: Int): Int
     private external fun setSpeed(voice: Long, speed: Float): Int
+    private external fun setSamplingParameters(voice: Long, temperature: Float, topK: Int, topP: Float, repetitionPenalty: Float): Int
+    private external fun setSeed(voice: Long, seed: Int): Int
+    private external fun setMaxNewTokens(voice: Long, maxNewTokens: Int): Int
+    private external fun setMaxRetryCount(voice: Long, maxRetryCount: Int): Int
+    private external fun setLanguage(voice: Long, language: String): Int
     private external fun setModelType(voice: Long, modelType: Int): Int
     private external fun graphemeToPhoneme(voice: Long, text: String, g2pType: Int): Int
     private external fun extractFullContext(voice: Long, text: String): Int
     private external fun getFeatureLength(voice: Long): Int
     private external fun getFeatures(voice: Long): String?
     private external fun setReference(voice: Long, buf: FloatArray, bufSize: Int, channels: Int, samplingRate: Int, features: String): Int
+    private external fun getReferenceData(voice: Long, status: IntArray): ByteArray?
+    private external fun setReferenceData(voice: Long, data: ByteArray): Int
+    // Qwen3-TTS only. PushText/Flush add text without computing; Compute generates audio.
+    private external fun streamingStart(handle: Long): Int
+    private external fun streamingPushText(handle: Long, text: String): Int
+    private external fun streamingFlush(handle: Long): Int
+    private external fun streamingCompute(handle: Long, more: IntArray): Int
+    private external fun streamingEnd(handle: Long): Int
+
     private external fun inference(voice: Long, text: String): Int
     private external fun getWaveInfo(voice: Long): IntArray?
     private external fun getWave(voice: Long, buf: FloatArray, bufSize: Int): Int
