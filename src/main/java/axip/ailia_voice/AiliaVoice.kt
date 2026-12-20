@@ -117,6 +117,25 @@ class AiliaVoice(
             System.loadLibrary("ailia_audio") // requirements from another repository
             System.loadLibrary("ailia_tokenizer") // requirements from another repository
         }
+
+        /**
+         * Selects model files before opening a voice. Returns a MediaTek SoC
+         * such as mt6991 when detected, otherwise queries QNN.
+         * @throws AiliaVoiceException If detection fails.
+         */
+        @JvmStatic
+        fun getModelName(): String {
+            val name = arrayOfNulls<String>(1)
+            val status = nativeGetModelName(name)
+            if (status != AILIA_VOICE_STATUS_SUCCESS) {
+                throw AiliaVoiceException("ailiaVoiceGetModelName failed $status", status)
+            }
+            return name[0] ?: throw AiliaVoiceException(
+                "ailiaVoiceGetModelName returned no SoC selector", AILIA_VOICE_STATUS_OTHER_ERROR)
+        }
+
+        @JvmStatic
+        private external fun nativeGetModelName(name: Array<String?>): Int
     }
 
     private var voice: Long = 0
@@ -240,36 +259,53 @@ class AiliaVoice(
 
     /**
      * Opens a GPT-SoVITS V2 Pro model.
+     * Use vits_ge.onnx or a .qnn or .neuron package
+     * for reference export and restore.
+     * Pass null for both decoders to export reference data,
+     * or for both ssl and sv to synthesize with [setReferenceData].
      *
      * @param encoder Path to the onnx file.
-     * @param decoder1 Path to the onnx file.
-     * @param decoder2 Path to the onnx file.
+     * @param decoder1 Path to the first decoder ONNX file or a .neuron or .qnn package.
+     * @param decoder2 Pass null for .neuron or .qnn, or the step decoder path for ONNX.
      * @param ssl Path to the onnx file.
-     * @param vits Path to the onnx file.
+     * @param vits Pass null for a .qnn or .neuron in decoder1. For export only, pass the package here.
      * @param sv Path to the onnx file.
      * @param chineseBert Path to the chinese-roberta.onnx file, or null to disable Chinese BERT.
      * @param vocab Path to the vocab.txt file, or null to disable Chinese BERT.
      */
-    fun openGPTSoVITSV2ProModelFile(encoder: String, decoder1: String, decoder2: String, ssl: String, vits: String, sv: String,
+    fun openGPTSoVITSV2ProModelFile(encoder: String, decoder1: String?, decoder2: String?, ssl: String?, vits: String?, sv: String?,
                                      chineseBert: String? = null, vocab: String? = null) {
         check(openGPTSoVITSV2ProModelFile(voice, encoder, decoder1, decoder2, ssl, vits, sv, chineseBert, vocab))
     }
 
     /**
+     * Configures QNN low-memory graph switching before opening a model.
+     *
+     * It is disabled by default. Enabling it can increase synthesis latency.
+     * @throws AiliaVoiceException If a model is already open or QNN is unavailable.
+     */
+    fun setQNNGraphSwitching(enabled: Boolean) {
+        check(nativeSetQNNGraphSwitching(voice, enabled))
+    }
+
+    /**
      * Opens the Qwen3-TTS model files.
      *
+     * For QNN or Neuron, use the ONNX encoder, pass the package as decoder,
+     * and pass null for prompt, codecEmbedding, talker, talker1 and codePredictor.
+     *
      * @param encoder Path to the qwen3_tts_encoder_*.onnx file.
-     * @param prompt Path to the qwen3_tts_prompt_*.onnx file.
-     * @param codecEmbedding Path to the qwen3_tts_codec_embedding_*.onnx file.
-     * @param talker Path to the qwen3_tts_talker_*_static_fp16.onnx file.
-     * @param talker1 Second part of the Core ML talker. Pass null: Core ML is not available on Android.
-     * @param codePredictor Path to the qwen3_tts_code_predictor_*.onnx file.
-     * @param decoder Path to the qwen3_tts_decoder_window_*.onnx file.
+     * @param prompt Path to the Prompt ONNX file or null for QNN or Neuron.
+     * @param codecEmbedding Path to the Codec Embedding ONNX file or null for QNN or Neuron.
+     * @param talker Path to the Talker ONNX file or null for QNN or Neuron.
+     * @param talker1 Pass null on Android.
+     * @param codePredictor Path to the Code Predictor ONNX file or null for QNN or Neuron.
+     * @param decoder Path to the Window Decoder ONNX file or .qnn or .neuron package.
      * @param vocab Path to the vocab.json file.
      * @param merges Path to the merges.txt file.
      */
-    fun openQwen3TTSModelFile(encoder: String, prompt: String, codecEmbedding: String, talker: String, talker1: String? = null,
-                              codePredictor: String, decoder: String, vocab: String, merges: String) {
+    fun openQwen3TTSModelFile(encoder: String, prompt: String?, codecEmbedding: String?, talker: String?, talker1: String? = null,
+                              codePredictor: String?, decoder: String, vocab: String, merges: String) {
         check(openQwen3TTSModelFile(voice, encoder, prompt, codecEmbedding, talker, talker1, codePredictor, decoder, vocab, merges))
     }
 
@@ -392,9 +428,8 @@ class AiliaVoice(
     /**
      * Gets the reference data: what the model computed from the reference audio of [setReferenceAudio].
      *
-     * [setReferenceData] sets it as the reference without the reference audio. Used by Qwen3-TTS (GPT-SoVITS
-     * throws), after the model is opened and a reference is set; the reference audio is computed here if it is not
-     * yet. The data holds the codes the reference audio is encoded into and the speaker embedding.
+     * Available for Qwen3-TTS and GPT-SoVITS V2 Pro with a GE-enabled VITS model.
+     * The data contains the transcript, reference codes and speaker embeddings, with no audio.
      *
      * @return Reference data.
      */
@@ -410,7 +445,7 @@ class AiliaVoice(
      *
      * It can be set before the model is opened.
      *
-     * @param data Reference data from a Qwen3-TTS model of the same size.
+     * @param data Reference data from the same V2 Pro model or a Qwen3-TTS model of the same size.
      */
     fun setReferenceData(data: ByteArray) {
         check(setReferenceData(voice, data))
@@ -568,8 +603,9 @@ class AiliaVoice(
     private external fun openGPTSoVITSV1ModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, wave: String, ssl: String): Int
     private external fun openGPTSoVITSV2ModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, wave: String, ssl: String, chineseBert: String?, vocab: String?): Int
     private external fun openGPTSoVITSV3ModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, ssl: String, vq: String, cfm: String, bigvgan: String, chineseBert: String?, vocab: String?): Int
-    private external fun openGPTSoVITSV2ProModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, ssl: String, vits: String, sv: String, chineseBert: String?, vocab: String?): Int
-    private external fun openQwen3TTSModelFile(voice: Long, encoder: String, prompt: String, codecEmbedding: String, talker: String, talker1: String?, codePredictor: String, decoder: String, vocab: String, merges: String): Int
+    private external fun openGPTSoVITSV2ProModelFile(voice: Long, encoder: String, decoder1: String?, decoder2: String?, ssl: String?, vits: String?, sv: String?, chineseBert: String?, vocab: String?): Int
+    private external fun openQwen3TTSModelFile(voice: Long, encoder: String, prompt: String?, codecEmbedding: String?, talker: String?, talker1: String?, codePredictor: String?, decoder: String, vocab: String, merges: String): Int
+    private external fun nativeSetQNNGraphSwitching(voice: Long, enabled: Boolean): Int
     private external fun setSampleSteps(voice: Long, steps: Int): Int
     private external fun setSpeed(voice: Long, speed: Float): Int
     private external fun setSamplingParameters(voice: Long, temperature: Float, topK: Int, topP: Float, repetitionPenalty: Float): Int
