@@ -259,16 +259,16 @@ class AiliaVoice(
 
     /**
      * Opens a GPT-SoVITS V2 Pro model.
-     * Use vits_ge.onnx or a combined .qnn or .neuron package
+     * Use vits_ge.onnx or a .qnn or .neuron package
      * for reference export and restore.
      * Pass null for both decoders to export reference data,
      * or for both ssl and sv to synthesize with [setReferenceData].
      *
      * @param encoder Path to the onnx file.
-     * @param decoder1 Path to the first decoder ONNX file or a combined .neuron or .qnn package.
+     * @param decoder1 Path to the first decoder ONNX file or a .neuron or .qnn package.
      * @param decoder2 Pass null for .neuron or .qnn, or the step decoder path for ONNX.
      * @param ssl Path to the onnx file.
-     * @param vits Pass null for a combined .qnn or .neuron in decoder1. For export only, pass the package here.
+     * @param vits Pass null for a .qnn or .neuron in decoder1. For export only, pass the package here.
      * @param sv Path to the onnx file.
      * @param chineseBert Path to the chinese-roberta.onnx file, or null to disable Chinese BERT.
      * @param vocab Path to the vocab.txt file, or null to disable Chinese BERT.
@@ -291,16 +291,16 @@ class AiliaVoice(
     /**
      * Opens the Qwen3-TTS model files.
      *
-     * For combined QNN or Neuron, use the ONNX encoder, pass the package as decoder,
+     * For QNN or Neuron, use the ONNX encoder, pass the package as decoder,
      * and pass null for prompt, codecEmbedding, talker, talker1 and codePredictor.
      *
      * @param encoder Path to the qwen3_tts_encoder_*.onnx file.
-     * @param prompt Path to the Prompt ONNX file or null for a combined package.
-     * @param codecEmbedding Path to the Codec Embedding ONNX file or null for a combined package.
-     * @param talker Path to the Talker ONNX file or null for a combined package.
+     * @param prompt Path to the Prompt ONNX file or null for QNN or Neuron.
+     * @param codecEmbedding Path to the Codec Embedding ONNX file or null for QNN or Neuron.
+     * @param talker Path to the Talker ONNX file or null for QNN or Neuron.
      * @param talker1 Pass null on Android.
-     * @param codePredictor Path to the Code Predictor ONNX file or null for a combined package.
-     * @param decoder Path to the Window Decoder ONNX file or combined .qnn or .neuron package.
+     * @param codePredictor Path to the Code Predictor ONNX file or null for QNN or Neuron.
+     * @param decoder Path to the Window Decoder ONNX file or .qnn or .neuron package.
      * @param vocab Path to the vocab.json file.
      * @param merges Path to the merges.txt file.
      */
