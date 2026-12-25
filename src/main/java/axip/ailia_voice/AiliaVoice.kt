@@ -72,6 +72,12 @@ class AiliaVoice(
         const val AILIA_VOICE_STATUS_EOS_NOT_REACHED = -23
         /** Other error; the original status of ailia SDK and the others is in the error detail. */
         const val AILIA_VOICE_STATUS_OTHER_ERROR = -128
+
+        /** Use the default inference path. */
+        const val AILIA_VOICE_QUANTIZATION_NONE = 0
+        /** Enable INT8 inference for GPT-SoVITS V2 Pro and Qwen3-TTS (0.6B and 1.7B) ONNX models. */
+        const val AILIA_VOICE_QUANTIZATION_INT8 = 1
+
         /** Default flag (no option). */
         const val AILIA_VOICE_FLAG_NONE = 0
 
@@ -279,6 +285,17 @@ class AiliaVoice(
     }
 
     /**
+     * Selects quantization for GPT-SoVITS V2 Pro and Qwen3-TTS (0.6B and 1.7B) ONNX models.
+     * Call before opening a model. Use the default mode for compiled packages.
+     *
+     * @param mode [AILIA_VOICE_QUANTIZATION_NONE] (default) or [AILIA_VOICE_QUANTIZATION_INT8].
+     * @throws AiliaVoiceException If the mode is invalid, unavailable or a model is already open.
+     */
+    fun setQuantizationMode(mode: Int) {
+        check(nativeSetQuantizationMode(voice, mode))
+    }
+
+    /**
      * Configures QNN low-memory graph switching before opening a model.
      *
      * It is disabled by default. Enabling it can increase synthesis latency.
@@ -350,8 +367,9 @@ class AiliaVoice(
     /**
      * Sets the seed of the random numbers of speech synthesis.
      *
-     * Every generation starts from it, so the same input and settings give the same output; set another seed for
-     * another output. The retries of [setMaxRetryCount] are reproducible too. Qwen3-TTS only.
+     * Qwen3-TTS initializes the Talker and Code Predictor with this seed for each sentence.
+     * Each retry uses a seed derived from the specified seed and the retry number.
+     * See [setMaxRetryCount].
      *
      * @param seed Seed (0 or more, 0 by default).
      */
@@ -605,6 +623,7 @@ class AiliaVoice(
     private external fun openGPTSoVITSV3ModelFile(voice: Long, encoder: String, decoder1: String, decoder2: String, ssl: String, vq: String, cfm: String, bigvgan: String, chineseBert: String?, vocab: String?): Int
     private external fun openGPTSoVITSV2ProModelFile(voice: Long, encoder: String, decoder1: String?, decoder2: String?, ssl: String?, vits: String?, sv: String?, chineseBert: String?, vocab: String?): Int
     private external fun openQwen3TTSModelFile(voice: Long, encoder: String, prompt: String?, codecEmbedding: String?, talker: String?, talker1: String?, codePredictor: String?, decoder: String, vocab: String, merges: String): Int
+    private external fun nativeSetQuantizationMode(voice: Long, mode: Int): Int
     private external fun nativeSetQNNGraphSwitching(voice: Long, enabled: Boolean): Int
     private external fun setSampleSteps(voice: Long, steps: Int): Int
     private external fun setSpeed(voice: Long, speed: Float): Int
