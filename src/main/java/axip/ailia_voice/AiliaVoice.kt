@@ -425,8 +425,18 @@ class AiliaVoice(
         check(setModelType(voice, modelType))
     }
 
-    private fun extractFullContext(text: String) {
+    /**
+     * Extracts full-context labels from Japanese text.
+     *
+     * Open the Open JTalk dictionary with [openDictionaryFile] before calling this method.
+     *
+     * @param text Japanese input text.
+     * @return Newline-separated full-context labels, or an empty string for empty input.
+     */
+    fun extractFullContext(text: String): String {
         check(extractFullContext(voice, text))
+        return getFeatures(voice) ?: throw AiliaVoiceException(
+            "Could not read full-context labels", AILIA_VOICE_STATUS_OTHER_ERROR)
     }
 
     /**
